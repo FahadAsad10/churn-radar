@@ -1,0 +1,78 @@
+name: Monitor
+
+# Uptime monitoring from outside, every 15 minutes, for free:
+#  - probes the live app (health latency, page load, websocket)
+#  - publishes a status page and badges on the `status` branch
+#  - opens a GitHub issue (you get an email) after 2 failed checks in a row,
+#    and closes it with the downtime when the app recovers
+# Checks the APP_URL repository variable if set, otherwise <HF username>-churn-radar.hf.space
+# worked out from the HF_TOKEN secret. Does nothing until one of them exists.
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency: monitor
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Which URL to check
+        id: url
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$APP_URL" ] && [ -n "$HF_TOKEN" ]; then
+            HFUSER=$(curl -sf -H "Authorization: Bearer $HF_TOKEN" https://huggingface.co/api/whoami-v2 | python3 -c "import json,sys; print(json.load(sys.stdin)['name'])")
+            APP_URL="https://$(echo "$HFUSER-churn-radar" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g').hf.space"
+          fi
+          if [ -n "$APP_URL" ]; then echo "url=$APP_URL" >> "$GITHUB_OUTPUT"; else echo "::notice::Nothing to monitor yet"; fi
+      - uses: actions/checkout@v5
+        if: steps.url.outputs.url
+      - name: Load previous status
+        if: steps.url.outputs.url
+        run: |
+          if git fetch --depth 1 origin status 2>/dev/null; then
+            git worktree add --detach st FETCH_HEAD && rm -f st/.git
+          else
+            mkdir st
+          fi
+      - name: Check the live app
+        if: steps.url.outputs.url
+        id: check
+        run: python3 monitoring/check.py "${{ steps.url.outputs.url }}" --status-dir st | tee out.txt && grep -E '^(down|streak)=' out.txt >> "$GITHUB_OUTPUT"
+      - name: Publish the status page
+        if: steps.url.outputs.url
+        run: |
+          cd st
+          git init -q -b status
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Status $(date -u +%FT%TZ)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" status
+      - name: Open or close the incident issue
+        if: steps.url.outputs.url
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOWN: ${{ steps.check.outputs.down }}
+          STREAK: ${{ steps.check.outputs.streak }}
+        run: |
+          OPEN=$(gh issue list --label incident --state open --json number -q '.[0].number')
+          if [ "$DOWN" = true ] && [ "$STREAK" -ge 2 ] && [ -z "$OPEN" ]; then
+            gh label create incident --color B60205 --description "Opened by the uptime monitor" --force
+            gh issue create --label incident --assignee "${{ github.repository_owner }}" \
+              --title "🔴 Churn Radar is down" \
+              --body "The last $STREAK uptime checks of ${{ steps.url.outputs.url }} failed. Latest result: \`$(head -1 out.txt)\`. [Status page](https://github.com/${{ github.repository }}/blob/status/STATUS.md) · [run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+          elif [ "$DOWN" = false ] && [ -n "$OPEN" ]; then
+            STARTED=$(gh issue view "$OPEN" --json createdAt -q .createdAt)
+            MINUTES=$(( ( $(date +%s) - $(date -d "$STARTED" +%s) ) / 60 ))
+            gh issue close "$OPEN" --comment "🟢 Recovered. Down for about $MINUTES minutes after the issue opened. Latest result: \`$(head -1 out.txt)\`"
+          fi

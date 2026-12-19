@@ -1,0 +1,43 @@
+name: Deploy to Azure
+
+# After CI passes on main, ship the new commit to the VM with Azure Run Command, then run
+# the live evaluation against the public URL. GitHub OIDC: no Azure secrets stored here.
+# Turned on by repository variables that deploy/azure/deploy.sh prints at the end.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency: deploy-azure
+
+jobs:
+  deploy:
+    if: >-
+      vars.AZURE_CLIENT_ID != '' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Redeploy with Run Command
+        env:
+          AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+        run: bash deploy/azure/redeploy.sh
+      - name: Live evaluation against the public URL
+        run: python3 deploy/live_eval.py "${{ vars.AZURE_APP_URL }}" --out reports
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: live-evaluation
+          path: reports/

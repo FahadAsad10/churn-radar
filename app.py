@@ -1,5 +1,6 @@
 """Churn Radar dashboard: explore customers, inspect the model, and score new data."""
 
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -9,6 +10,7 @@ import streamlit as st
 
 from churn_radar.data import CATEGORICAL, TARGET, generate
 from churn_radar.model import FEATURES, load, risk_band, save, score, train
+from churn_radar.telemetry import log_event
 
 MODEL_DIR = Path("models")
 ACCENT = "#8b7cff"
@@ -69,7 +71,7 @@ with overview:
     by_contract = df.groupby("contract", as_index=False)[TARGET].mean()
     fig = px.bar(by_contract, x="contract", y=TARGET, title="Churn rate by contract", color_discrete_sequence=[ACCENT])
     fig.update_yaxes(tickformat=".0%", title=None)
-    left.plotly_chart(style(fig), use_container_width=True)
+    left.plotly_chart(style(fig), width="stretch")
 
     fig = px.histogram(
         df.assign(status=df[TARGET].map({0: "Stayed", 1: "Churned"})),
@@ -81,14 +83,14 @@ with overview:
         title="Tenure: churners leave early",
         color_discrete_map={"Stayed": PALETTE[1], "Churned": PALETTE[3]},
     )
-    right.plotly_chart(style(fig), use_container_width=True)
+    right.plotly_chart(style(fig), width="stretch")
 
     st.subheader("Highest-risk customers")
     st.dataframe(
         at_risk[["customer_id", "churn_probability", "contract", "tenure_months", "monthly_charges", "support_tickets"]]
         .head(10)
         .style.format({"churn_probability": "{:.0%}", "monthly_charges": "${:.2f}"}),
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
     )
 
@@ -108,7 +110,7 @@ with model_tab:
     fig.update_traces(marker_color=[ACCENT if m == metrics["best_model"] else "#3a3a4a" for m in cv["model"]])
     fig.update_xaxes(range=[0.5, 1], title=None)
     fig.update_yaxes(title=None)
-    left.plotly_chart(style(fig), use_container_width=True)
+    left.plotly_chart(style(fig), width="stretch")
 
     roc = metrics["roc"]
     fig = go.Figure()
@@ -116,14 +118,14 @@ with model_tab:
     fig.add_scatter(x=[0, 1], y=[0, 1], mode="lines", line=dict(color="#555", dash="dash"), name="Random")
     fig.update_layout(title=f"ROC curve (AUC {t['roc_auc']:.3f})", xaxis_title="False positive rate")
     fig.update_yaxes(title="True positive rate")
-    right.plotly_chart(style(fig), use_container_width=True)
+    right.plotly_chart(style(fig), width="stretch")
 
     left, right = st.columns(2)
     imp = pd.DataFrame(metrics["importance"]).sort_values("importance")
     fig = px.bar(imp, x="importance", y="feature", orientation="h", title="What drives churn (permutation importance)")
     fig.update_traces(marker_color=ACCENT)
     fig.update_yaxes(title=None)
-    left.plotly_chart(style(fig, 380), use_container_width=True)
+    left.plotly_chart(style(fig, 380), width="stretch")
 
     (tn, fp), (fn, tp) = metrics["confusion"]
     fig = px.imshow(
@@ -135,7 +137,7 @@ with model_tab:
         title="Confusion matrix on the test set",
     )
     fig.update_coloraxes(showscale=False)
-    right.plotly_chart(style(fig, 380), use_container_width=True)
+    right.plotly_chart(style(fig, 380), width="stretch")
 
 with predict_tab:
     st.write("Describe a customer to get their churn risk, and see which changes would lower it the most.")
@@ -155,10 +157,19 @@ with predict_tab:
             target = [a, b, c][i % 3]
             index = options[col].index(defaults[col]) if col in defaults else 0
             customer[col] = target.selectbox(col.replace("_", " ").capitalize(), options[col], index=index)
-        st.form_submit_button("Predict", type="primary")
+        submitted = st.form_submit_button("Predict", type="primary")
 
     row = pd.DataFrame([customer])[FEATURES]
+    started = time.perf_counter()
     p = float(pipe.predict_proba(row)[0, 1])
+    if submitted:
+        log_event(
+            "prediction",
+            probability=round(p, 4),
+            risk=risk_band(p),
+            contract=customer["contract"],
+            latency_ms=round((time.perf_counter() - started) * 1000, 2),
+        )
     left, right = st.columns([1, 1.4])
     fig = go.Figure(
         go.Indicator(
@@ -177,7 +188,7 @@ with predict_tab:
             title={"text": f"{risk_band(p)} risk"},
         )
     )
-    left.plotly_chart(style(fig, 300), use_container_width=True)
+    left.plotly_chart(style(fig, 300), width="stretch")
 
     levers = {
         "Move to a two-year contract": {"contract": "Two year"},
@@ -196,7 +207,7 @@ with predict_tab:
         right.markdown("**Retention levers**, ranked by how much each one lowers this customer's risk")
         right.dataframe(
             pd.DataFrame(rows).sort_values("Change").style.format({"New risk": "{:.0%}", "Change": "{:+.0%}"}),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 
@@ -209,12 +220,16 @@ with batch_tab:
         try:
             result = score(pipe, pd.read_csv(upload), threshold)
         except ValueError as err:
+            log_event("batch_rejected", reason=str(err))
             st.error(str(err))
         else:
+            if st.session_state.get("logged_upload") != upload.file_id:  # log each file once, not on every rerun
+                st.session_state["logged_upload"] = upload.file_id
+                log_event("batch_scored", rows=len(result), high_risk=int((result["risk"] == "High").sum()))
             counts = result["risk"].value_counts()
             c1, c2, c3 = st.columns(3)
             c1.metric("High risk", int(counts.get("High", 0)))
             c2.metric("Medium risk", int(counts.get("Medium", 0)))
             c3.metric("Low risk", int(counts.get("Low", 0)))
-            st.dataframe(result, use_container_width=True, hide_index=True)
+            st.dataframe(result, width="stretch", hide_index=True)
             st.download_button("Download scored CSV", result.to_csv(index=False), "scored_customers.csv", "text/csv")

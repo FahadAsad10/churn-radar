@@ -1,0 +1,555 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Churn Radar on AWS: one free-tier EC2 instance running the Docker image, HTTPS through
+  CloudFront, an uptime canary (Lambda), a CloudWatch dashboard, alarms with email
+  alerts, automatic instance recovery and a monthly budget guard.
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Email for alarms and budget alerts (you confirm the subscription once)
+    AllowedPattern: ".+@.+\\..+"
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues: [t3.micro, t3.small]
+    Description: Both are free-tier eligible. t3.small has 2 GB of memory and uses credits twice as fast.
+  MonthlyBudgetUSD:
+    Type: Number
+    Default: 15
+    Description: Email when spend is forecast to pass this amount in a month
+  RepoUrl:
+    Type: String
+    Default: https://github.com/FahadAsad10/churn-radar.git
+  Branch:
+    Type: String
+    Default: main
+  GitHubRepo:
+    Type: String
+    Default: FahadAsad10/churn-radar
+    Description: owner/name allowed to redeploy from GitHub Actions (OIDC). Empty disables it.
+  CreateGitHubOidcProvider:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Set to false if this AWS account already has the token.actions.githubusercontent.com provider
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Conditions:
+  IsUsEast1: !Equals [!Ref "AWS::Region", us-east-1]
+  GitHubDeploy: !Not [!Equals [!Ref GitHubRepo, ""]]
+  MakeOidcProvider: !And [!Condition GitHubDeploy, !Equals [!Ref CreateGitHubOidcProvider, "true"]]
+
+Resources:
+  # ---------- Compute ----------
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Churn Radar HTTP (no SSH; shell access is through SSM Session Manager)
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 }
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  AppLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /${AWS::StackName}/app
+      RetentionInDays: 14
+
+  BootLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /${AWS::StackName}/bootstrap
+      RetentionInDays: 7
+
+  Instance:
+    Type: AWS::EC2::Instance
+    CreationPolicy:
+      ResourceSignal: { Timeout: PT30M }
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceProfile
+      SecurityGroupIds: [!GetAtt WebSecurityGroup.GroupId]
+      CreditSpecification: { CPUCredits: standard } # no surprise "unlimited" surplus charges
+      MetadataOptions: { HttpTokens: required, HttpEndpoint: enabled }
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 16, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+      Tags:
+        - { Key: Name, Value: !Ref "AWS::StackName" }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          signal() { /opt/aws/bin/cfn-signal -e "$1" --stack ${AWS::StackName} --resource Instance --region ${AWS::Region} || true; }
+          trap 'signal 1' ERR
+
+          dnf install -y docker git amazon-cloudwatch-agent aws-cfn-bootstrap
+
+          # 2 GB swap: the image build and Streamlit are comfortable on a 1 GB t3.micro with it
+          if [ ! -f /swapfile ]; then
+            dd if=/dev/zero of=/swapfile bs=1M count=2048 && chmod 600 /swapfile && mkswap /swapfile
+            echo '/swapfile none swap defaults 0 0' >> /etc/fstab
+          fi
+          swapon -a
+
+          systemctl enable --now docker
+
+          cat > /etc/churn-radar.env <<EOF
+          REPO_URL=${RepoUrl}
+          BRANCH=${Branch}
+          AWS_REGION=${AWS::Region}
+          LOG_GROUP=${AppLogGroup}
+          EOF
+
+          cat > /opt/aws/amazon-cloudwatch-agent/etc/churn-radar.json <<'EOF'
+          {
+            "agent": { "metrics_collection_interval": 60, "omit_hostname": true },
+            "metrics": {
+              "namespace": "CWAgent",
+              "append_dimensions": { "InstanceId": "${!aws:InstanceId}" },
+              "metrics_collected": {
+                "mem": { "measurement": ["mem_used_percent"] },
+                "disk": { "measurement": ["used_percent"], "resources": ["/"], "drop_device": true }
+              }
+            },
+            "logs": {
+              "logs_collected": {
+                "files": {
+                  "collect_list": [
+                    { "file_path": "/var/log/cloud-init-output.log", "log_group_name": "${BootLogGroup}", "log_stream_name": "{instance_id}" },
+                    { "file_path": "/var/log/churn-radar-deploy.log", "log_group_name": "${BootLogGroup}", "log_stream_name": "{instance_id}-deploys" }
+                  ]
+                }
+              }
+            }
+          }
+          EOF
+          /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \
+            -c file:/opt/aws/amazon-cloudwatch-agent/etc/churn-radar.json
+
+          git clone --depth 1 -b ${Branch} ${RepoUrl} /opt/churn-radar
+          bash /opt/churn-radar/deploy/aws/run.sh
+          signal 0
+
+  ElasticIp:
+    Type: AWS::EC2::EIP
+    Properties:
+      InstanceId: !Ref Instance
+      Tags:
+        - { Key: Name, Value: !Ref "AWS::StackName" }
+
+  # ---------- HTTPS in front (free *.cloudfront.net certificate) ----------
+  Cdn:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub ${AWS::StackName} (Streamlit, websockets pass through)
+        PriceClass: PriceClass_100
+        HttpVersion: http2
+        Origins:
+          - Id: ec2
+            DomainName: !If
+              - IsUsEast1
+              - !Sub
+                - ec2-${Dashed}.compute-1.amazonaws.com
+                - Dashed: !Join ["-", !Split [".", !Ref ElasticIp]]
+              - !Sub
+                - ec2-${Dashed}.${AWS::Region}.compute.amazonaws.com
+                - Dashed: !Join ["-", !Split [".", !Ref ElasticIp]]
+            CustomOriginConfig:
+              OriginProtocolPolicy: http-only
+              HTTPPort: 80
+              OriginReadTimeout: 60
+              OriginKeepaliveTimeout: 60
+        DefaultCacheBehavior:
+          TargetOriginId: ec2
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
+          OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3 # Managed-AllViewer
+          Compress: true
+
+  # ---------- Alerts ----------
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: Churn Radar alerts
+      Subscription:
+        - { Protocol: email, Endpoint: !Ref AlertEmail }
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub ${AWS::StackName}-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetUSD, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+  # ---------- Uptime canary: probes the site every minute from outside ----------
+  CanaryRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: put-metrics
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: "*"
+                Condition: { StringEquals: { "cloudwatch:namespace": ChurnRadar } }
+
+  CanaryLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-canary
+      RetentionInDays: 7
+
+  Canary:
+    Type: AWS::Lambda::Function
+    DependsOn: CanaryLogGroup
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-canary
+      Description: Probes /_stcore/health through CloudFront and on the origin, publishes HealthCheck and LatencyMs
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 30
+      MemorySize: 128
+      Role: !GetAtt CanaryRole.Arn
+      Environment:
+        Variables:
+          CDN_URL: !Sub https://${Cdn.DomainName}
+          ORIGIN_URL: !Sub http://${ElasticIp}
+      Code:
+        ZipFile: |
+          import json, os, time, urllib.request
+          import boto3
+
+          cw = boto3.client("cloudwatch")
+          TARGETS = {"cdn": os.environ["CDN_URL"], "origin": os.environ["ORIGIN_URL"]}
+
+          def probe(url):
+              start = time.perf_counter()
+              try:
+                  req = urllib.request.Request(url + "/_stcore/health", headers={"User-Agent": "churn-radar-canary"})
+                  with urllib.request.urlopen(req, timeout=10) as r:
+                      ok = r.status == 200 and r.read(64).strip() == b"ok"
+              except Exception as err:
+                  print(json.dumps({"target": url, "error": repr(err)}))
+                  ok = False
+              return ok, (time.perf_counter() - start) * 1000
+
+          def handler(event, context):
+              data, result = [], {}
+              for name, url in TARGETS.items():
+                  ok, ms = probe(url)
+                  dims = [{"Name": "Target", "Value": name}]
+                  data.append({"MetricName": "HealthCheck", "Dimensions": dims, "Value": 1 if ok else 0, "Unit": "Count"})
+                  if ok:
+                      data.append({"MetricName": "LatencyMs", "Dimensions": dims, "Value": ms, "Unit": "Milliseconds"})
+                  result[name] = {"ok": ok, "ms": round(ms, 1)}
+              cw.put_metric_data(Namespace="ChurnRadar", MetricData=data)
+              print(json.dumps(result))
+              return result
+
+  CanarySchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(1 minute)
+      Targets:
+        - { Id: canary, Arn: !GetAtt Canary.Arn }
+
+  CanaryPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Canary
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt CanarySchedule.Arn
+
+  # ---------- Business metrics from the app's JSON log lines ----------
+  PredictionsFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AppLogGroup
+      FilterPattern: '{ $.event = "prediction" }'
+      MetricTransformations:
+        - { MetricNamespace: ChurnRadar, MetricName: Predictions, MetricValue: "1", DefaultValue: 0 }
+
+  HighRiskFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AppLogGroup
+      FilterPattern: '{ $.event = "prediction" && $.risk = "High" }'
+      MetricTransformations:
+        - { MetricNamespace: ChurnRadar, MetricName: HighRiskPredictions, MetricValue: "1", DefaultValue: 0 }
+
+  ErrorsFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AppLogGroup
+      FilterPattern: '?Traceback ?"Uncaught app exception" ?"MemoryError"'
+      MetricTransformations:
+        - { MetricNamespace: ChurnRadar, MetricName: AppErrors, MetricValue: "1", DefaultValue: 0 }
+
+  # ---------- Alarms (9, inside the 10 free alarms) ----------
+  SiteDownAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-site-down
+      AlarmDescription: The public HTTPS URL failed its health check 3 minutes in a row
+      Namespace: ChurnRadar
+      MetricName: HealthCheck
+      Dimensions: [{ Name: Target, Value: cdn }]
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  SlowAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-slow
+      AlarmDescription: Health check through CloudFront averaged over 2 s for 5 minutes
+      Namespace: ChurnRadar
+      MetricName: LatencyMs
+      Dimensions: [{ Name: Target, Value: cdn }]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 2000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  AppErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-app-errors
+      AlarmDescription: The app logged an exception
+      Namespace: ChurnRadar
+      MetricName: AppErrors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  SystemCheckAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-auto-recover
+      AlarmDescription: AWS hardware problem. Recovers the instance onto healthy hardware (same ID and IP).
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_System
+      Dimensions: [{ Name: InstanceId, Value: !Ref Instance }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Sub arn:aws:automate:${AWS::Region}:ec2:recover
+        - !Ref AlertTopic
+
+  InstanceCheckAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-auto-reboot
+      AlarmDescription: The OS stopped responding. Reboots the instance.
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_Instance
+      Dimensions: [{ Name: InstanceId, Value: !Ref Instance }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Sub arn:aws:automate:${AWS::Region}:ec2:reboot
+        - !Ref AlertTopic
+
+  CpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-cpu-high
+      Namespace: AWS/EC2
+      MetricName: CPUUtilization
+      Dimensions: [{ Name: InstanceId, Value: !Ref Instance }]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref AlertTopic]
+
+  CpuCreditAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-cpu-credits-low
+      AlarmDescription: Burst credits nearly spent; the instance will be throttled to baseline
+      Namespace: AWS/EC2
+      MetricName: CPUCreditBalance
+      Dimensions: [{ Name: InstanceId, Value: !Ref Instance }]
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 20
+      ComparisonOperator: LessThanThreshold
+      AlarmActions: [!Ref AlertTopic]
+
+  MemoryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-memory-high
+      Namespace: CWAgent
+      MetricName: mem_used_percent
+      Dimensions: [{ Name: InstanceId, Value: !Ref Instance }]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 90
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref AlertTopic]
+
+  DiskAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-disk-high
+      Namespace: CWAgent
+      MetricName: disk_used_percent
+      Dimensions:
+        - { Name: InstanceId, Value: !Ref Instance }
+        - { Name: path, Value: / }
+        - { Name: fstype, Value: xfs }
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 85
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref AlertTopic]
+
+  # ---------- One dashboard for everything ----------
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Ref "AWS::StackName"
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {"type": "text", "x": 0, "y": 0, "width": 24, "height": 2, "properties": {"markdown": "# Churn Radar in production\nPublic URL: https://${Cdn.DomainName} · Instance ${Instance} (${InstanceType}) · Alerts go to SNS topic ${AlertTopic.TopicName}"}},
+            {"type": "alarm", "x": 0, "y": 2, "width": 24, "height": 3, "properties": {"title": "Alarms", "alarms": [
+              "${SiteDownAlarm.Arn}", "${SlowAlarm.Arn}", "${AppErrorsAlarm.Arn}", "${SystemCheckAlarm.Arn}", "${InstanceCheckAlarm.Arn}",
+              "${CpuAlarm.Arn}", "${CpuCreditAlarm.Arn}", "${MemoryAlarm.Arn}", "${DiskAlarm.Arn}"]}},
+            {"type": "metric", "x": 0, "y": 5, "width": 8, "height": 6, "properties": {"title": "Uptime (health checks passing, %)", "region": "${AWS::Region}", "view": "timeSeries", "stat": "Average", "period": 300,
+              "metrics": [["ChurnRadar", "HealthCheck", "Target", "cdn", {"label": "HTTPS via CloudFront"}], ["ChurnRadar", "HealthCheck", "Target", "origin", {"label": "EC2 origin"}]],
+              "yAxis": {"left": {"min": 0, "max": 1}}}},
+            {"type": "metric", "x": 8, "y": 5, "width": 8, "height": 6, "properties": {"title": "Response time (ms)", "region": "${AWS::Region}", "view": "timeSeries", "period": 300,
+              "metrics": [["ChurnRadar", "LatencyMs", "Target", "cdn", {"stat": "p50", "label": "CloudFront p50"}], ["...", {"stat": "p95", "label": "CloudFront p95"}], ["ChurnRadar", "LatencyMs", "Target", "origin", {"stat": "p50", "label": "Origin p50"}]]}},
+            {"type": "metric", "x": 16, "y": 5, "width": 8, "height": 6, "properties": {"title": "Predictions served", "region": "${AWS::Region}", "view": "timeSeries", "stat": "Sum", "period": 3600,
+              "metrics": [["ChurnRadar", "Predictions", {"label": "All predictions"}], ["ChurnRadar", "HighRiskPredictions", {"label": "High-risk"}], ["ChurnRadar", "AppErrors", {"label": "App errors", "color": "#d62728"}]]}},
+            {"type": "metric", "x": 0, "y": 11, "width": 8, "height": 6, "properties": {"title": "CPU % and burst credits", "region": "${AWS::Region}", "view": "timeSeries", "period": 300,
+              "metrics": [["AWS/EC2", "CPUUtilization", "InstanceId", "${Instance}", {"stat": "Average", "label": "CPU %"}], ["AWS/EC2", "CPUCreditBalance", "InstanceId", "${Instance}", {"stat": "Minimum", "label": "Credit balance", "yAxis": "right"}]]}},
+            {"type": "metric", "x": 8, "y": 11, "width": 8, "height": 6, "properties": {"title": "Memory and disk used (%)", "region": "${AWS::Region}", "view": "timeSeries", "stat": "Average", "period": 300,
+              "metrics": [["CWAgent", "mem_used_percent", "InstanceId", "${Instance}", {"label": "Memory"}], ["CWAgent", "disk_used_percent", "InstanceId", "${Instance}", "path", "/", "fstype", "xfs", {"label": "Disk /"}]],
+              "yAxis": {"left": {"min": 0, "max": 100}}}},
+            {"type": "metric", "x": 16, "y": 11, "width": 8, "height": 6, "properties": {"title": "Traffic through CloudFront", "region": "us-east-1", "view": "timeSeries", "stat": "Sum", "period": 300,
+              "metrics": [["AWS/CloudFront", "Requests", "Region", "Global", "DistributionId", "${Cdn}", {"label": "Requests"}], ["AWS/CloudFront", "5xxErrorRate", "Region", "Global", "DistributionId", "${Cdn}", {"stat": "Average", "label": "5xx %", "yAxis": "right"}]]}},
+            {"type": "log", "x": 0, "y": 17, "width": 24, "height": 6, "properties": {"title": "Latest predictions (app logs)", "region": "${AWS::Region}", "view": "table",
+              "query": "SOURCE '${AppLogGroup}' | filter event = 'prediction' | fields @timestamp, probability, risk, contract, latency_ms | sort @timestamp desc | limit 20"}}
+          ]
+        }
+
+  # ---------- Optional: redeploy from GitHub Actions without stored keys (OIDC) ----------
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: MakeOidcProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  GitHubDeployRole:
+    Type: AWS::IAM::Role
+    Condition: GitHubDeploy
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubRepo}:ref:refs/heads/${Branch}
+      Policies:
+        - PolicyName: redeploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}
+                  - !Sub arn:aws:ssm:${AWS::Region}::document/AWS-RunShellScript
+              - Effect: Allow
+                Action: [ssm:GetCommandInvocation, ssm:ListCommandInvocations]
+                Resource: "*"
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Ref "AWS::StackId"
+
+Outputs:
+  AppUrl:
+    Description: Public HTTPS URL
+    Value: !Sub https://${Cdn.DomainName}
+  OriginUrl:
+    Description: The EC2 server directly (HTTP)
+    Value: !Sub http://${ElasticIp}
+  DashboardUrl:
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/${AWS::StackName}
+  InstanceId:
+    Value: !Ref Instance
+  GitHubDeployRoleArn:
+    Condition: GitHubDeploy
+    Description: Save as the AWS_DEPLOY_ROLE_ARN repository variable to redeploy on every push
+    Value: !GetAtt GitHubDeployRole.Arn

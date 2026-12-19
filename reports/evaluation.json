@@ -1,0 +1,235 @@
+{
+  "model": "Logistic regression",
+  "threshold": 0.3391,
+  "test": {
+    "roc_auc": 0.8337,
+    "pr_auc": 0.6792,
+    "precision": 0.5668,
+    "recall": 0.7609,
+    "f1": 0.6497
+  },
+  "test_ci95": {
+    "roc_auc": [
+      0.8116,
+      0.8546
+    ],
+    "pr_auc": [
+      0.6272,
+      0.7245
+    ],
+    "recall": [
+      0.7136,
+      0.7982
+    ],
+    "f1": [
+      0.6122,
+      0.6817
+    ]
+  },
+  "brier": 0.1508,
+  "ece": 0.0236,
+  "reliability": [
+    {
+      "bin": "0.0-0.1",
+      "n": 430,
+      "predicted": 0.036,
+      "observed": 0.037
+    },
+    {
+      "bin": "0.1-0.2",
+      "n": 168,
+      "predicted": 0.148,
+      "observed": 0.161
+    },
+    {
+      "bin": "0.2-0.3",
+      "n": 162,
+      "predicted": 0.249,
+      "observed": 0.302
+    },
+    {
+      "bin": "0.3-0.4",
+      "n": 148,
+      "predicted": 0.351,
+      "observed": 0.311
+    },
+    {
+      "bin": "0.4-0.5",
+      "n": 128,
+      "predicted": 0.45,
+      "observed": 0.422
+    },
+    {
+      "bin": "0.5-0.6",
+      "n": 108,
+      "predicted": 0.548,
+      "observed": 0.583
+    },
+    {
+      "bin": "0.6-0.7",
+      "n": 107,
+      "predicted": 0.643,
+      "observed": 0.579
+    },
+    {
+      "bin": "0.7-0.8",
+      "n": 83,
+      "predicted": 0.748,
+      "observed": 0.747
+    },
+    {
+      "bin": "0.8-0.9",
+      "n": 53,
+      "predicted": 0.839,
+      "observed": 0.849
+    },
+    {
+      "bin": "0.9-1.0",
+      "n": 13,
+      "predicted": 0.933,
+      "observed": 0.846
+    }
+  ],
+  "slices": [
+    {
+      "slice": "contract = Month-to-month",
+      "n": 791,
+      "churn_rate": 0.468,
+      "roc_auc": 0.742,
+      "recall": 0.841
+    },
+    {
+      "slice": "contract = One year",
+      "n": 327,
+      "churn_rate": 0.153,
+      "roc_auc": 0.78,
+      "recall": 0.36
+    },
+    {
+      "slice": "contract = Two year",
+      "n": 282,
+      "churn_rate": 0.053,
+      "roc_auc": 0.908,
+      "recall": 0.067
+    },
+    {
+      "slice": "internet_service = DSL",
+      "n": 520,
+      "churn_rate": 0.254,
+      "roc_auc": 0.835,
+      "recall": 0.712
+    },
+    {
+      "slice": "internet_service = Fiber",
+      "n": 618,
+      "churn_rate": 0.422,
+      "roc_auc": 0.806,
+      "recall": 0.816
+    },
+    {
+      "slice": "internet_service = None",
+      "n": 262,
+      "churn_rate": 0.16,
+      "roc_auc": 0.83,
+      "recall": 0.548
+    },
+    {
+      "slice": "payment_method = Bank transfer (auto)",
+      "n": 327,
+      "churn_rate": 0.248,
+      "roc_auc": 0.807,
+      "recall": 0.617
+    },
+    {
+      "slice": "payment_method = Credit card (auto)",
+      "n": 359,
+      "churn_rate": 0.251,
+      "roc_auc": 0.835,
+      "recall": 0.656
+    },
+    {
+      "slice": "payment_method = Electronic check",
+      "n": 460,
+      "churn_rate": 0.404,
+      "roc_auc": 0.822,
+      "recall": 0.855
+    },
+    {
+      "slice": "payment_method = Mailed check",
+      "n": 254,
+      "churn_rate": 0.307,
+      "roc_auc": 0.846,
+      "recall": 0.795
+    }
+  ],
+  "fresh_population": {
+    "seed": 7,
+    "roc_auc": 0.848,
+    "drop": -0.0143
+  },
+  "feature_psi": {
+    "tenure_months": 0.001,
+    "monthly_charges": 0.0039,
+    "total_charges": 0.0022,
+    "support_tickets": 0.0003,
+    "logins_last_30d": 0.0041,
+    "age": 0.0041,
+    "contract": 0.0007,
+    "payment_method": 0.0006,
+    "internet_service": 0.0002,
+    "tech_support": 0.0,
+    "streaming": 0.001,
+    "paperless_billing": 0.0008
+  },
+  "campaign": {
+    "assumptions": {
+      "offer_cost": 20.0,
+      "save_rate": 0.3,
+      "months_of_value": 12
+    },
+    "model": {
+      "contacted": 583,
+      "net_value": 74636.0
+    },
+    "profit_optimal": {
+      "contacted": 1062,
+      "net_value": 86403.0,
+      "threshold": 0.06
+    },
+    "random_same_size": {
+      "contacted": 583,
+      "net_value": 35879.0
+    },
+    "everyone": {
+      "contacted": 1400,
+      "net_value": 80740.0
+    },
+    "nobody": {
+      "contacted": 0,
+      "net_value": 0.0
+    }
+  },
+  "gates": {
+    "test_roc_auc_min": {
+      "threshold": 0.8,
+      "passed": true
+    },
+    "ece_max": {
+      "threshold": 0.05,
+      "passed": true
+    },
+    "fresh_population_auc_drop_max": {
+      "threshold": 0.03,
+      "passed": true
+    },
+    "worst_slice_auc_min": {
+      "threshold": 0.7,
+      "passed": true
+    },
+    "max_feature_psi": {
+      "threshold": 0.1,
+      "passed": true
+    }
+  },
+  "passed": true
+}
