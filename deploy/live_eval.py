@@ -9,7 +9,7 @@ Checks that matter for a Streamlit app behind CloudFront:
 
 Standard library only, so it runs anywhere (CloudShell, CI, a laptop).
 
-Usage: python deploy/aws/live_eval.py https://xxxx.cloudfront.net [--requests 200] [--concurrency 10] [--out reports]
+Usage: python deploy/live_eval.py https://xxxx.cloudfront.net [--requests 200] [--concurrency 10] [--out reports]
 Exits with code 1 if an objective is missed.
 """
 
@@ -27,6 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlparse
 
+SSL_CONTEXT = ssl.create_default_context()
 SLO = {"success_rate_min": 0.99, "health_p95_ms_max": 800, "page_p95_ms_max": 1500}
 
 
@@ -39,7 +40,7 @@ def timed_get(url: str) -> tuple[bool, float]:
     start = time.perf_counter()
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "churn-radar-live-eval"})
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=15, context=SSL_CONTEXT) as r:
             ok = r.status == 200 and len(r.read()) > 0
     except (urllib.error.URLError, TimeoutError, ConnectionError):
         ok = False
@@ -66,7 +67,7 @@ def redirects_to_https(base: str) -> bool | None:
     if parsed.scheme != "https":
         return None
     try:
-        urllib.request.build_opener(NoRedirect).open(f"http://{parsed.netloc}/", timeout=10)
+        urllib.request.build_opener(NoRedirect).open(f"http://{parsed.hostname}/", timeout=10)
     except urllib.error.HTTPError as err:
         return err.code in (301, 302, 307, 308) and err.headers.get("Location", "").startswith("https://")
     except urllib.error.URLError:
@@ -88,7 +89,7 @@ def websocket_upgrades(base: str) -> bool:
     try:
         sock = socket.create_connection((parsed.hostname, port), timeout=10)
         if secure:
-            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=parsed.hostname)
+            sock = SSL_CONTEXT.wrap_socket(sock, server_hostname=parsed.hostname)
         with sock:
             sock.sendall(request.encode())
             status_line = sock.recv(1024).split(b"\r\n", 1)[0].decode(errors="replace")
@@ -103,7 +104,11 @@ def main() -> None:
     parser.add_argument("--requests", type=int, default=200)
     parser.add_argument("--concurrency", type=int, default=10)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--insecure", action="store_true", help="skip TLS verification (local tests only)")
     args = parser.parse_args()
+    if args.insecure:
+        SSL_CONTEXT.check_hostname = False
+        SSL_CONTEXT.verify_mode = ssl.CERT_NONE
     base = args.url.rstrip("/")
 
     health = load(f"{base}/_stcore/health", args.requests, args.concurrency)

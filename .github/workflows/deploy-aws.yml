@@ -35,7 +35,7 @@ jobs:
         run: |
           URL=$(aws cloudformation describe-stacks --stack-name churn-radar \
             --query "Stacks[0].Outputs[?OutputKey=='AppUrl'].OutputValue" --output text)
-          python3 deploy/aws/live_eval.py "$URL" --out reports
+          python3 deploy/live_eval.py "$URL" --out reports
       - uses: actions/upload-artifact@v7
         if: always()
         with:

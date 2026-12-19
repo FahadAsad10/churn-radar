@@ -4,7 +4,7 @@
 
 **▶ [Try the live demo](https://fahadasad10.github.io/churn-radar/)**: runs entirely in your browser, nothing to install (first load takes about 30 seconds).
 
-**☁️ Production on AWS**: one CloudFormation template deploys it to EC2 behind CloudFront (HTTPS), with an uptime canary, a CloudWatch dashboard, 9 alarms with email alerts, automatic recovery, a budget guard, and keyless redeploys from GitHub Actions. Model quality gates run before every deploy and a load test runs after. See [Running on AWS](docs/aws.md).
+**☁️ Production cloud deploys**: Infrastructure as code for **Azure** (Bicep: free-tier VM, automatic HTTPS, Azure Monitor, availability tests, email alerts, a monitoring workbook) and **AWS** (CloudFormation: EC2 behind CloudFront, Lambda canary, CloudWatch dashboard, 9 alarms, auto-recovery, budget guard). Both redeploy from GitHub Actions without stored keys. Model quality gates run before every deploy and a load test runs after. See [Azure](docs/azure.md) and [AWS](docs/aws.md).
 
 ![Churn Radar overview dashboard](docs/overview.png)
 
@@ -60,23 +60,20 @@ Open http://localhost:8501.
 
 **Free live demo**: this repo deploys as-is on [Streamlit Community Cloud](https://streamlit.io/cloud). Choose the repo, set the main file to `app.py`, and click Deploy.
 
-## Deploy to AWS (production setup)
+## Deploy to the cloud
+
+Both setups give you the app on HTTPS, monitoring from inside and outside, email alerts, self-healing, and redeploys from GitHub Actions through OIDC (no cloud keys stored in GitHub).
+
+**Azure** (free with [Azure for Students](https://azure.microsoft.com/free/students/), no credit card): in Azure Cloud Shell run
 
 ```bash
-# In AWS CloudShell
 git clone https://github.com/FahadAsad10/churn-radar && cd churn-radar
-bash deploy/aws/deploy.sh you@example.com
+bash deploy/azure/deploy.sh you@example.com
 ```
 
-About 15 minutes later you have:
+A free-tier Ubuntu VM runs the Docker image behind Caddy (Let's Encrypt HTTPS). The Azure Monitor Agent sends app logs and CPU/memory/disk to Log Analytics. An Application Insights availability test checks the site from outside. 8 alerts email you, and a workbook shows uptime, response time, predictions served and resources on one page. About $7 to $9 a month, so the $100 student credit lasts roughly a year. Details: [docs/azure.md](docs/azure.md).
 
-- **The app on HTTPS** through CloudFront, served from a free-tier EC2 instance running this Docker image (no SSH; access is through SSM)
-- **Monitoring**: a Lambda canary probes the site every minute, the CloudWatch agent reports memory and disk, and the app's JSON logs become business metrics (predictions served, high-risk predictions, errors). Everything is on one CloudWatch dashboard.
-- **Alerting and self-healing**: 9 alarms email you when the site is down or slow, the app throws, or CPU, credits, memory or disk run hot. A hardware fault recovers the instance automatically and a hung OS reboots it.
-- **Cost guard**: an AWS Budget emails you at 80% of $15 a month. The setup costs about $13 a month on-demand, which the free credits cover.
-- **CI/CD**: after CI passes on `main`, GitHub Actions redeploys through SSM with an OIDC role (no AWS keys in GitHub) and load-tests the live URL.
-
-Architecture diagram, costs and debugging tips: [docs/aws.md](docs/aws.md).
+**AWS**: in AWS CloudShell run `bash deploy/aws/deploy.sh you@example.com`. EC2 behind CloudFront, a Lambda canary every minute, a CloudWatch dashboard, 9 alarms with auto-recover and auto-reboot, and an AWS Budget guard. Details: [docs/aws.md](docs/aws.md).
 
 ## Evaluation
 
@@ -93,7 +90,7 @@ Architecture diagram, costs and debugging tips: [docs/aws.md](docs/aws.md).
 
 One honest finding: with a cheap $20 offer, the profit-optimal threshold (0.06) is far below the F1 threshold the app uses (0.34). The model still reaches 92% of the value of calling everyone with 42% of the calls, so which threshold to use depends on call-centre capacity. The report shows both.
 
-After a deploy, `deploy/aws/live_eval.py` checks the live site: success rate and p50/p95/p99 latency under concurrent load, the HTTP to HTTPS redirect, and that the dashboard's websocket upgrades through the CDN.
+After a deploy, `deploy/live_eval.py` checks the live site: success rate and p50/p95/p99 latency under concurrent load, the HTTP to HTTPS redirect, and that the dashboard's websocket upgrades through the CDN.
 
 ## Tests
 
@@ -113,14 +110,16 @@ churn_radar/
   evaluate.py  Quality gates: CIs, calibration, slices, drift, business value
   telemetry.py JSON log events that become CloudWatch metrics
 app.py         Streamlit dashboard
-deploy/aws/    CloudFormation template, deploy/redeploy/destroy scripts, live evaluation
+deploy/azure/  Bicep template, deploy/redeploy/destroy scripts, watchdog
+deploy/aws/    CloudFormation template, deploy/redeploy/destroy scripts
+deploy/live_eval.py  Live-site load test, HTTPS and websocket checks
 reports/       Latest evaluation report
 tests/         pytest suite, including a headless dashboard test
 ```
 
 ## Tech stack
 
-Python 3.13 · scikit-learn · pandas · NumPy · Streamlit · Plotly · joblib · Docker · GitHub Actions · pytest · Ruff · AWS (CloudFormation, EC2, CloudFront, Lambda, CloudWatch, SNS, SSM, Budgets, IAM OIDC)
+Python 3.13 · scikit-learn · pandas · NumPy · Streamlit · Plotly · joblib · Docker · GitHub Actions · pytest · Ruff · Azure (Bicep, VMs, Azure Monitor, Log Analytics, Application Insights, managed identity OIDC) · Caddy · AWS (CloudFormation, EC2, CloudFront, Lambda, CloudWatch, SNS, SSM, Budgets, IAM OIDC)
 
 ## License
 

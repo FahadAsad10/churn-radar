@@ -37,7 +37,7 @@ flowchart LR
 ## Evaluation, before and after deploy
 
 1. **Before**: `python -m churn_radar.evaluate` runs in CI and inside the Docker build. It fails the build if ROC-AUC drops under 0.80, calibration error goes over 0.05, any customer slice falls under 0.70 AUC, the score drops on a fresh population, or features drift (PSI). So a worse model cannot reach the server. Latest report: [`reports/evaluation.md`](../reports/evaluation.md).
-2. **After**: `deploy/aws/live_eval.py` load-tests the public URL (200 health requests and 50 page loads, 10 at a time), checks p95 latency and success rate against targets, that HTTP redirects to HTTPS, and that the websocket upgrades through CloudFront (without it the page loads blank). The deploy workflow runs it after every release.
+2. **After**: `deploy/live_eval.py` load-tests the public URL (200 health requests and 50 page loads, 10 at a time), checks p95 latency and success rate against targets, that HTTP redirects to HTTPS, and that the websocket upgrades through CloudFront (without it the page loads blank). The deploy workflow runs it after every release.
 3. **In production**: the canary and alarms keep checking every minute.
 
 ## Deploy it
@@ -54,7 +54,7 @@ You need an AWS account. New accounts get free credits, which cover this setup f
 
    It takes about 15 minutes (CloudFront is the slow part) and prints the public URL and the dashboard link.
 3. Click **Confirm subscription** in the email from AWS Notifications so alarms reach you.
-4. Check it from outside: `python3 deploy/aws/live_eval.py https://<your-id>.cloudfront.net`
+4. Check it from outside: `python3 deploy/live_eval.py https://<your-id>.cloudfront.net`
 
 Optional, deploy on every push: in the GitHub repo go to **Settings → Secrets and variables → Actions → Variables** and add `AWS_DEPLOY_ROLE_ARN` (the `GitHubDeployRoleArn` output) and `AWS_REGION`.
 
