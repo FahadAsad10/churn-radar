@@ -5,7 +5,7 @@
 #   git clone https://github.com/FahadAsad10/churn-radar && cd churn-radar
 #   bash deploy/azure/deploy.sh you@example.com
 #
-# Optional: RG=churn-radar REGIONS="italynorth westeurope" VM_SIZE=Standard_B1s bash deploy/azure/deploy.sh you@example.com
+# Optional: BRANCH=main RG=churn-radar REGIONS="italynorth westeurope" VM_SIZE=Standard_B1s bash deploy/azure/deploy.sh you@example.com
 set -euo pipefail
 EMAIL=${1:?"usage: bash deploy/azure/deploy.sh you@example.com"}
 RG=${RG:-churn-radar}
@@ -13,7 +13,8 @@ VM_SIZE=${VM_SIZE:-Standard_B2ats_v2}
 # Student subscriptions only allow some regions; the first one that accepts the deployment wins.
 REGIONS=${REGIONS:-"italynorth germanywestcentral swedencentral northeurope westeurope francecentral uksouth eastus2 centralindia"}
 HERE=$(cd "$(dirname "$0")" && pwd)
-PARAMS=(alertEmail="$EMAIL" vmSize="$VM_SIZE")
+BRANCH=${BRANCH:-main}
+PARAMS=(alertEmail="$EMAIL" vmSize="$VM_SIZE" branch="$BRANCH")
 
 for p in Microsoft.Compute Microsoft.Network Microsoft.OperationalInsights Microsoft.Insights Microsoft.ManagedIdentity Microsoft.AlertsManagement; do
   az provider register --namespace "$p" >/dev/null
