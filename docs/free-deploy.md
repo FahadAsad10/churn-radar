@@ -29,9 +29,7 @@ flowchart LR
 
 1. Make a free account at [huggingface.co](https://huggingface.co/join). No card is needed.
 2. Create a token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) with the **Write** role.
-3. In this GitHub repo, open **Settings → Secrets and variables → Actions**:
-   - **Secrets** tab: add `HF_TOKEN` with the token.
-   - **Variables** tab: add `HF_SPACE` = `<your-hf-username>/churn-radar` and `APP_URL` = `https://<your-hf-username>-churn-radar.hf.space`.
+3. In this GitHub repo, open **Settings → Secrets and variables → Actions → New repository secret** and add `HF_TOKEN` with the token. That is the only setting needed: the Space is created as `<your-hf-username>/churn-radar` and the monitor works out its URL from the token. (Optional variables: `HF_SPACE` for another Space name, `APP_URL` to monitor a different URL.)
 4. Run **Actions → Deploy to Hugging Face → Run workflow** once. Every later push to `main` deploys by itself, and the monitor starts on its own schedule.
 
 ## Limits worth knowing

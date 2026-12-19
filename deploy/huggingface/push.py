@@ -3,7 +3,7 @@
 Free CPU Spaces need only a Hugging Face account: no card, no cloud subscription.
 Used by .github/workflows/deploy-hf.yml; also works from a laptop:
 
-    HF_TOKEN=hf_xxx python deploy/huggingface/push.py --space your-hf-name/churn-radar
+    HF_TOKEN=hf_xxx python deploy/huggingface/push.py [--space your-hf-name/churn-radar]
 
 Prints the public URL on the last line.
 """
@@ -49,12 +49,13 @@ def space_url(space_id: str) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--space", required=True, help="owner/name of the Space")
+    parser.add_argument("--space", help="owner/name of the Space (default: <your HF username>/churn-radar)")
     parser.add_argument("--github-repo", default=os.environ.get("GITHUB_REPOSITORY", "FahadAsad10/churn-radar"))
     parser.add_argument("--timeout", type=int, default=1200, help="seconds to wait for the build")
     args = parser.parse_args()
 
     api = HfApi(token=os.environ["HF_TOKEN"])
+    args.space = args.space or f"{api.whoami()['name']}/churn-radar"
     git = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True)
     sha = git.stdout.strip()
 

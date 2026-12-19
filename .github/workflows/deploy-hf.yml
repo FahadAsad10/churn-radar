@@ -2,7 +2,8 @@ name: Deploy to Hugging Face
 
 # After CI passes on main (tests + evaluation quality gates), push the app to a free
 # Hugging Face Space, wait for it to build, then run the live evaluation against it.
-# Turned on by the HF_TOKEN secret (a write token) and the HF_SPACE variable (owner/name).
+# Turned on by one repository secret, HF_TOKEN (a Hugging Face write token). The Space is
+# <your HF username>/churn-radar unless the HF_SPACE variable says otherwise.
 
 on:
   workflow_run:
@@ -16,28 +17,36 @@ concurrency: deploy-hf
 jobs:
   deploy:
     if: >-
-      vars.HF_SPACE != '' &&
       (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Is HF_TOKEN set?
+        id: gate
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: if [ -n "$HF_TOKEN" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "::notice::Add the HF_TOKEN secret to deploy"; fi
       - uses: actions/setup-python@v6
+        if: steps.gate.outputs.ok
         with:
           python-version: "3.13"
       - run: pip install huggingface_hub
+        if: steps.gate.outputs.ok
       - name: Push to the Space and wait for it to run
+        if: steps.gate.outputs.ok
         id: push
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          python deploy/huggingface/push.py --space "${{ vars.HF_SPACE }}" | tee push.log
+          python deploy/huggingface/push.py ${{ vars.HF_SPACE && format('--space {0}', vars.HF_SPACE) || '' }} | tee push.log
           echo "url=$(tail -1 push.log)" >> "$GITHUB_OUTPUT"
       - name: Live evaluation against the public URL
+        if: steps.gate.outputs.ok
         run: python deploy/live_eval.py "${{ steps.push.outputs.url }}" --requests 100 --out reports
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.gate.outputs.ok
         with:
           name: live-evaluation
           path: reports/

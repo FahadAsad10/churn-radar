@@ -64,7 +64,7 @@ Open http://localhost:8501.
 
 ## Deploy and monitor
 
-**Free (no card): Hugging Face Spaces + GitHub Actions.** Add a Hugging Face token as the `HF_TOKEN` secret and two repository variables, and every push to `main` that passes CI deploys itself. Then a live load test checks the public URL. The monitor workflow probes the app every 15 minutes (health latency, page load, websocket), keeps a 7-day [status page](https://github.com/FahadAsad10/churn-radar/blob/status/STATUS.md) with uptime, a response-time chart and an incident log, and opens a GitHub issue that emails you after two failed checks in a row. Setup: [docs/free-deploy.md](docs/free-deploy.md).
+**Free (no card): Hugging Face Spaces + GitHub Actions.** Add a Hugging Face token as the `HF_TOKEN` secret, and every push to `main` that passes CI deploys itself. Then a live load test checks the public URL. The monitor workflow probes the app every 15 minutes (health latency, page load, websocket), keeps a 7-day [status page](https://github.com/FahadAsad10/churn-radar/blob/status/STATUS.md) with uptime, a response-time chart and an incident log, and opens a GitHub issue that emails you after two failed checks in a row. Setup: [docs/free-deploy.md](docs/free-deploy.md).
 
 Both setups give you the app on HTTPS, monitoring from inside and outside, email alerts, self-healing, and redeploys from GitHub Actions through OIDC (no cloud keys stored in GitHub).
 
