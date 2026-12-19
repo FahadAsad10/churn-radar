@@ -4,6 +4,8 @@
 
 **▶ [Try the live demo](https://fahadasad10.github.io/churn-radar/)**: runs entirely in your browser, nothing to install (first load takes about 30 seconds).
 
+**☁️ Production on AWS**: one CloudFormation template deploys it to EC2 behind CloudFront (HTTPS), with an uptime canary, a CloudWatch dashboard, 9 alarms with email alerts, automatic recovery, a budget guard, and keyless redeploys from GitHub Actions. Model quality gates run before every deploy and a load test runs after. See [Running on AWS](docs/aws.md).
+
 ![Churn Radar overview dashboard](docs/overview.png)
 
 ## What it does
@@ -58,6 +60,41 @@ Open http://localhost:8501.
 
 **Free live demo**: this repo deploys as-is on [Streamlit Community Cloud](https://streamlit.io/cloud). Choose the repo, set the main file to `app.py`, and click Deploy.
 
+## Deploy to AWS (production setup)
+
+```bash
+# In AWS CloudShell
+git clone https://github.com/FahadAsad10/churn-radar && cd churn-radar
+bash deploy/aws/deploy.sh you@example.com
+```
+
+About 15 minutes later you have:
+
+- **The app on HTTPS** through CloudFront, served from a free-tier EC2 instance running this Docker image (no SSH; access is through SSM)
+- **Monitoring**: a Lambda canary probes the site every minute, the CloudWatch agent reports memory and disk, and the app's JSON logs become business metrics (predictions served, high-risk predictions, errors). Everything is on one CloudWatch dashboard.
+- **Alerting and self-healing**: 9 alarms email you when the site is down or slow, the app throws, or CPU, credits, memory or disk run hot. A hardware fault recovers the instance automatically and a hung OS reboots it.
+- **Cost guard**: an AWS Budget emails you at 80% of $15 a month. The setup costs about $13 a month on-demand, which the free credits cover.
+- **CI/CD**: after CI passes on `main`, GitHub Actions redeploys through SSM with an OIDC role (no AWS keys in GitHub) and load-tests the live URL.
+
+Architecture diagram, costs and debugging tips: [docs/aws.md](docs/aws.md).
+
+## Evaluation
+
+`python -m churn_radar.evaluate` goes beyond one test score: bootstrap confidence intervals, calibration, per-segment performance, a fresh unseen population, feature drift (PSI), and the dollar value of a retention campaign that follows the model. It **fails the build** if any quality gate is missed, in CI and inside the Docker build, so a worse model can never reach production. Full report: [reports/evaluation.md](reports/evaluation.md).
+
+| Check | Result | Gate |
+| --- | --- | --- |
+| Test ROC-AUC (95% CI) | 0.834 (0.812 to 0.855) | ≥ 0.80 |
+| Expected calibration error | 0.024 | ≤ 0.05 |
+| Worst customer segment AUC | 0.742 (month-to-month) | ≥ 0.70 |
+| AUC on 7,000 unseen customers | 0.848 | drop ≤ 0.03 |
+| Max feature drift (PSI) | 0.004 | ≤ 0.10 |
+| Campaign value vs a random list of the same size | 2.1x ($74.6k vs $35.9k) | |
+
+One honest finding: with a cheap $20 offer, the profit-optimal threshold (0.06) is far below the F1 threshold the app uses (0.34). The model still reaches 92% of the value of calling everyone with 42% of the calls, so which threshold to use depends on call-centre capacity. The report shows both.
+
+After a deploy, `deploy/aws/live_eval.py` checks the live site: success rate and p50/p95/p99 latency under concurrent load, the HTTP to HTTPS redirect, and that the dashboard's websocket upgrades through the CDN.
+
 ## Tests
 
 ```bash
@@ -73,13 +110,17 @@ churn_radar/
   data.py      Synthetic customer data with realistic churn drivers
   model.py     Pipeline, model comparison, threshold tuning, importance, scoring
   train.py     CLI: generate data, train, save models/model.joblib and metrics.json
+  evaluate.py  Quality gates: CIs, calibration, slices, drift, business value
+  telemetry.py JSON log events that become CloudWatch metrics
 app.py         Streamlit dashboard
+deploy/aws/    CloudFormation template, deploy/redeploy/destroy scripts, live evaluation
+reports/       Latest evaluation report
 tests/         pytest suite, including a headless dashboard test
 ```
 
 ## Tech stack
 
-Python 3.13 · scikit-learn · pandas · NumPy · Streamlit · Plotly · joblib · Docker · GitHub Actions · pytest · Ruff
+Python 3.13 · scikit-learn · pandas · NumPy · Streamlit · Plotly · joblib · Docker · GitHub Actions · pytest · Ruff · AWS (CloudFormation, EC2, CloudFront, Lambda, CloudWatch, SNS, SSM, Budgets, IAM OIDC)
 
 ## License
 

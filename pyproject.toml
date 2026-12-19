@@ -14,3 +14,7 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.ruff.lint.per-file-ignores]
+# Long f-strings that build the Markdown report read better unwrapped
+"churn_radar/evaluate.py" = ["E501"]

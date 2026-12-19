@@ -1,0 +1,43 @@
+name: Deploy to AWS
+
+# After CI passes on main, ship the new commit to the EC2 server through SSM, then run the
+# live evaluation against the public URL. Uses GitHub OIDC: no AWS keys are stored here.
+# Turned on by two repository variables: AWS_DEPLOY_ROLE_ARN (a stack output) and AWS_REGION.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency: deploy-aws
+
+jobs:
+  deploy:
+    if: >-
+      vars.AWS_DEPLOY_ROLE_ARN != '' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Redeploy through SSM
+        run: bash deploy/aws/redeploy.sh
+      - name: Live evaluation against the public URL
+        run: |
+          URL=$(aws cloudformation describe-stacks --stack-name churn-radar \
+            --query "Stacks[0].Outputs[?OutputKey=='AppUrl'].OutputValue" --output text)
+          python3 deploy/aws/live_eval.py "$URL" --out reports
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: live-evaluation
+          path: reports/
