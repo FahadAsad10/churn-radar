@@ -1,10 +1,25 @@
 [theme]
 base = "dark"
-primaryColor = "#8b7cff"
-backgroundColor = "#0b0b10"
-secondaryBackgroundColor = "#15151d"
-textColor = "#ececf1"
-font = "sans serif"
+primaryColor = "#ec6a3c"
+backgroundColor = "#15120f"
+secondaryBackgroundColor = "#1d1915"
+textColor = "#f2eadd"
+font = "'Public Sans':https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap, sans-serif"
+headingFont = "Newsreader:https://fonts.googleapis.com/css2?family=Newsreader:wght@500;600&display=swap, serif"
+codeFont = "'IBM Plex Mono':https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap, monospace"
+baseRadius = "4px"
+borderColor = "#3a3229"
+blueColor = "#e3b34c"
+violetColor = "#8c7b65"
+greenColor = "#9fb58c"
+redColor = "#e07a6a"
+orangeColor = "#ec6a3c"
+yellowColor = "#e3b34c"
+linkColor = "#ec6a3c"
+codeTextColor = "#e3b34c"
+codeBackgroundColor = "#241f1a"
+dataframeHeaderBackgroundColor = "#241f1a"
+chartCategoricalColors = ["#ec6a3c", "#e3b34c", "#9fb58c", "#e07a6a", "#8c7b65", "#c9a27e", "#b3a692"]
 
 [server]
 headless = true

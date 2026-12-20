@@ -13,10 +13,10 @@ from churn_radar.model import FEATURES, load, risk_band, save, score, train
 from churn_radar.telemetry import log_event
 
 MODEL_DIR = Path("models")
-ACCENT = "#8b7cff"
-PALETTE = ["#8b7cff", "#4fd1c5", "#f6ad55", "#fc8181"]
+ACCENT = "#ec6a3c"
+PALETTE = ["#ec6a3c", "#9fb58c", "#e3b34c", "#e07a6a"]
 
-st.set_page_config(page_title="Churn Radar", page_icon="📡", layout="wide")
+st.set_page_config(page_title="Churn Radar", layout="wide")
 
 
 @st.cache_resource
@@ -38,11 +38,11 @@ def style(fig: go.Figure, height: int = 320) -> go.Figure:
         margin=dict(l=10, r=10, t=40, b=10),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#c9c9d6"),
+        font=dict(color="#d9cfbf"),
         legend=dict(orientation="h", y=1.12),
     )
-    fig.update_xaxes(gridcolor="#24242f")
-    fig.update_yaxes(gridcolor="#24242f")
+    fig.update_xaxes(gridcolor="#3a3229")
+    fig.update_yaxes(gridcolor="#3a3229")
     return fig
 
 
@@ -50,7 +50,7 @@ pipe, metrics = get_model()
 df = get_data()
 threshold = metrics["threshold"]
 
-st.title("📡 Churn Radar")
+st.title("Churn Radar")
 st.caption(
     f"Predicts which subscription customers are about to leave. Best model: **{metrics['best_model']}**, "
     f"test ROC-AUC **{metrics['test']['roc_auc']:.3f}**, decision threshold **{threshold:.2f}**."
@@ -107,7 +107,7 @@ with model_tab:
     left, right = st.columns(2)
     cv = pd.DataFrame(metrics["cv_auc"].items(), columns=["model", "cv_auc"]).sort_values("cv_auc")
     fig = px.bar(cv, x="cv_auc", y="model", orientation="h", title="5-fold CV ROC-AUC by model", text_auto=".3f")
-    fig.update_traces(marker_color=[ACCENT if m == metrics["best_model"] else "#3a3a4a" for m in cv["model"]])
+    fig.update_traces(marker_color=[ACCENT if m == metrics["best_model"] else "#4c4236" for m in cv["model"]])
     fig.update_xaxes(range=[0.5, 1], title=None)
     fig.update_yaxes(title=None)
     left.plotly_chart(style(fig), width="stretch")
@@ -133,7 +133,7 @@ with model_tab:
         x=["Predicted stay", "Predicted churn"],
         y=["Actually stayed", "Actually churned"],
         text_auto=True,
-        color_continuous_scale=["#15151d", ACCENT],
+        color_continuous_scale=["#1d1915", ACCENT],
         title="Confusion matrix on the test set",
     )
     fig.update_coloraxes(showscale=False)
