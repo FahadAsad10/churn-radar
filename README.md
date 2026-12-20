@@ -4,7 +4,7 @@
 
 **▶ [Try the live demo](https://fahadasad10.github.io/churn-radar/)**: runs entirely in your browser, nothing to install (first load takes about 30 seconds).
 
-**☁️ Runs in production for free**: every push that passes the tests and the model's evaluation quality gates deploys to a Hugging Face Space. GitHub Actions monitors it every 15 minutes, publishes a [status page](https://github.com/FahadAsad10/churn-radar/blob/status/STATUS.md), and opens an issue (an email alert) when it goes down. See [the free setup](docs/free-deploy.md). The same app ships with infrastructure as code for **Azure** ([Bicep](docs/azure.md): VM, automatic HTTPS, Azure Monitor, availability tests, alerts, workbook) and **AWS** ([CloudFormation](docs/aws.md): EC2, CloudFront, Lambda canary, CloudWatch dashboard, 9 alarms, auto-recovery, budget guard).
+**☁️ Live in production: [churn-radar-fahad.streamlit.app](https://churn-radar-fahad.streamlit.app)**. It is hosted free on Streamlit Community Cloud and redeploys on every push. GitHub Actions monitors it every 15 minutes, publishes a [status page](https://github.com/FahadAsad10/churn-radar/blob/status/STATUS.md), and opens an issue (an email alert) when it goes down. See [the free setup](docs/free-deploy.md). The repo also ships infrastructure as code for **Azure** ([Bicep](docs/azure.md): VM, automatic HTTPS, Azure Monitor, availability tests, alerts, workbook) and **AWS** ([CloudFormation](docs/aws.md): EC2, CloudFront, Lambda canary, CloudWatch dashboard, 9 alarms, auto-recovery, budget guard).
 
 ![Uptime](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/FahadAsad10/churn-radar/status/uptime.json) ![Response time](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/FahadAsad10/churn-radar/status/latency.json)
 
@@ -64,7 +64,7 @@ Open http://localhost:8501.
 
 ## Deploy and monitor
 
-**Free (no card): Hugging Face Spaces + GitHub Actions.** Add a Hugging Face token as the `HF_TOKEN` secret, and every push to `main` that passes CI deploys itself. Then a live load test checks the public URL. The monitor workflow probes the app every 15 minutes (health latency, page load, websocket), keeps a 7-day [status page](https://github.com/FahadAsad10/churn-radar/blob/status/STATUS.md) with uptime, a response-time chart and an incident log, and opens a GitHub issue that emails you after two failed checks in a row. Setup: [docs/free-deploy.md](docs/free-deploy.md).
+**Free (no card): Streamlit Community Cloud + GitHub Actions.** The app is live at [churn-radar-fahad.streamlit.app](https://churn-radar-fahad.streamlit.app) and redeploys on every push to `main`. A monitor workflow probes it every 15 minutes (health latency, page load, websocket). It keeps a 7-day [status page](https://github.com/FahadAsad10/churn-radar/blob/status/STATUS.md) with uptime, a response-time chart and an incident log, and opens a GitHub issue that emails you after two failed checks in a row. Setup: [docs/free-deploy.md](docs/free-deploy.md).
 
 Both setups give you the app on HTTPS, monitoring from inside and outside, email alerts, self-healing, and redeploys from GitHub Actions through OIDC (no cloud keys stored in GitHub).
 
@@ -125,7 +125,7 @@ tests/         pytest suite, including a headless dashboard test
 
 ## Tech stack
 
-Python 3.13 · scikit-learn · pandas · NumPy · Streamlit · Plotly · joblib · Docker · GitHub Actions · pytest · Ruff · Hugging Face Spaces · Azure (Bicep, VMs, Azure Monitor, Log Analytics, Application Insights, managed identity OIDC) · Caddy · AWS (CloudFormation, EC2, CloudFront, Lambda, CloudWatch, SNS, SSM, Budgets, IAM OIDC)
+Python 3.13 · scikit-learn · pandas · NumPy · Streamlit · Plotly · joblib · Docker · GitHub Actions · pytest · Ruff · Streamlit Community Cloud · Azure (Bicep, VMs, Azure Monitor, Log Analytics, Application Insights, managed identity OIDC) · Caddy · AWS (CloudFormation, EC2, CloudFront, Lambda, CloudWatch, SNS, SSM, Budgets, IAM OIDC)
 
 ## License
 
