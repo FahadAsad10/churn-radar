@@ -5,8 +5,8 @@ name: Monitor
 #  - publishes a status page and badges on the `status` branch
 #  - opens a GitHub issue (you get an email) after 2 failed checks in a row,
 #    and closes it with the downtime when the app recovers
-# Checks the APP_URL repository variable if set, otherwise <HF username>-churn-radar.hf.space
-# worked out from the HF_TOKEN secret. Does nothing until one of them exists.
+# Checks the APP_URL repository variable if set, otherwise the URL in monitoring/target.txt,
+# otherwise <HF username>-churn-radar.hf.space worked out from the HF_TOKEN secret.
 
 on:
   schedule:
@@ -24,19 +24,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v5
       - name: Which URL to check
         id: url
         env:
           APP_URL: ${{ vars.APP_URL }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
+          if [ -z "$APP_URL" ] && [ -s monitoring/target.txt ]; then APP_URL=$(head -1 monitoring/target.txt | tr -d '[:space:]'); fi
           if [ -z "$APP_URL" ] && [ -n "$HF_TOKEN" ]; then
             HFUSER=$(curl -sf -H "Authorization: Bearer $HF_TOKEN" https://huggingface.co/api/whoami-v2 | python3 -c "import json,sys; print(json.load(sys.stdin)['name'])")
             APP_URL="https://$(echo "$HFUSER-churn-radar" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g').hf.space"
           fi
           if [ -n "$APP_URL" ]; then echo "url=$APP_URL" >> "$GITHUB_OUTPUT"; else echo "::notice::Nothing to monitor yet"; fi
-      - uses: actions/checkout@v5
-        if: steps.url.outputs.url
       - name: Load previous status
         if: steps.url.outputs.url
         run: |
@@ -48,7 +48,7 @@ jobs:
       - name: Check the live app
         if: steps.url.outputs.url
         id: check
-        run: python3 monitoring/check.py "${{ steps.url.outputs.url }}" --status-dir st | tee out.txt && grep -E '^(down|streak)=' out.txt >> "$GITHUB_OUTPUT"
+        run: set -o pipefail; python3 monitoring/check.py "${{ steps.url.outputs.url }}" --status-dir st | tee out.txt && grep -E '^(down|streak)=' out.txt >> "$GITHUB_OUTPUT"
       - name: Publish the status page
         if: steps.url.outputs.url
         run: |
