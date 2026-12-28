@@ -7,7 +7,7 @@ from check import incidents, render, uptime  # noqa: E402
 
 def h(ts, ok, ms=100.0):
     latency = ms if ok else None
-    return {"ts": ts, "ok": ok, "latency_ms": latency, "page_ms": 1, "websocket": ok}
+    return {"ts": ts, "url": "u", "ok": ok, "latency_ms": latency, "page_ms": 1, "websocket": ok}
 
 
 def test_uptime_and_incidents():

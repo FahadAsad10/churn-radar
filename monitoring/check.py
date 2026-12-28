@@ -38,6 +38,7 @@ def probe(base: str) -> dict:
     healthy = len(oks) >= PROBES - 1 and page_ok and ws
     return {
         "ts": int(time.time()),
+        "url": base,
         "ok": healthy,
         "health_ok": f"{len(oks)}/{PROBES}",
         "latency_ms": round(sorted(oks)[len(oks) // 2], 1) if oks else None,
@@ -130,7 +131,8 @@ def main() -> None:
     history = json.loads(hist_file.read_text()) if hist_file.exists() else []
     result = probe(url)
     now = result["ts"]
-    history = [h for h in history if h["ts"] >= now - KEEP_SECONDS] + [result]
+    # A new target starts a fresh history: old checks were of a different deployment
+    history = [h for h in history if h["ts"] >= now - KEEP_SECONDS and h.get("url") == url] + [result]
 
     hist_file.write_text(json.dumps(history))
     (args.status_dir / "STATUS.md").write_text(render(history, url, now))

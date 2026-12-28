@@ -5,11 +5,9 @@ name: Deploy to Hugging Face
 # Turned on by one repository secret, HF_TOKEN (a Hugging Face write token). The Space is
 # <your HF username>/churn-radar unless the HF_SPACE variable says otherwise.
 
+# Manual only: as of December 2026 Hugging Face requires a PRO plan for Docker Spaces
+# (HTTP 402), so the live app runs on Streamlit Community Cloud instead.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
 
 concurrency: deploy-hf
@@ -40,8 +38,10 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
+          set -o pipefail
           python deploy/huggingface/push.py ${{ vars.HF_SPACE && format('--space {0}', vars.HF_SPACE) || '' }} | tee push.log
-          echo "url=$(tail -1 push.log)" >> "$GITHUB_OUTPUT"
+          URL=$(tail -1 push.log)
+          case "$URL" in https://*) echo "url=$URL" >> "$GITHUB_OUTPUT" ;; *) echo "::error::No Space URL"; exit 1 ;; esac
       - name: Live evaluation against the public URL
         if: steps.gate.outputs.ok
         run: python deploy/live_eval.py "${{ steps.push.outputs.url }}" --requests 100 --out reports
